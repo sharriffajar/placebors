@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/placebors",
+    "crates/placebors-core",
+    "crates/placebors-capi",
+    "crates/placebors-diff-test",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.78"
+repository = "https://github.com/sharriffajar/placebors"
+homepage = "https://nvm.web.id/placebors/"
+keywords = ["libplacebo", "hdr", "tonemap", "colorspace", "wgpu"]
+categories = ["multimedia::video"]
+
+[workspace.dependencies]
+placebors-core = { path = "crates/placebors-core", version = "0.1.0" }
