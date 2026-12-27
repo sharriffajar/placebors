@@ -65,5 +65,6 @@ pub fn process_hdr_to_sdr_u8(
         mapped
     };
 
-    dither_frame_f32_to_u8(&final_rgb, dst_u8, width, height, config.dither, frame_seed);
+    let tables = DitherTables::new();
+    dither_frame_f32_to_u8_with_tables(&final_rgb, dst_u8, width, height, config.dither, frame_seed, &tables);
 }

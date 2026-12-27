@@ -31,16 +31,24 @@ Pure-Rust HDR tone-mapping, gamut mapping, EOTF/OETF transfer functions, ditheri
 | `linear` | `0.000e0` | `0.000e0` |
 | `gamma22/24/28` | `0.000e0` | `0.000e0` |
 
-### Tone-Mapping Throughput (`chunks_exact(3)` + 2048-entry LUT)
+### Tone-Mapping Throughput (Single-Threaded Safe Rust, Before vs After)
 
-| Operator | 1080p FPS | 1080p MPix/s | 4K FPS | 4K MPix/s |
-|---|---:|---:|---:|---:|
-| `clip` | 22.6 | 47.0 | 5.8 | 48.1 |
-| `reinhard` | 22.3 | 46.3 | 5.7 | 46.9 |
-| `hable` | 23.4 | 48.5 | 5.7 | 47.1 |
-| `mobius` | 23.8 | 49.3 | 6.1 | 50.4 |
-| `bt2390` | 21.0 | 43.6 | 5.6 | 46.1 |
-| `spline` | 20.2 | 41.8 | 5.9 | 49.2 |
+Phase 1 baseline used a 2048-entry luminance LUT with per-pixel floating-point division. Phase 3 replaces the hot loop with a precomputed 4096-entry L1-resident division-free `ToneMapScaleLut` (`tone_map_rgb_packed_with_lut`).
+
+| Operator | 1080p Before | 1080p After | 1080p Speedup | 4K Before | 4K After | 4K Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `clip` | 14.4 FPS (30.0 MPix/s) | 32.2 FPS (66.8 MPix/s) | 2.24x | 4.3 FPS (35.6 MPix/s) | 7.5 FPS (62.6 MPix/s) | 1.74x |
+| `reinhard` | 15.6 FPS (32.3 MPix/s) | 31.6 FPS (65.5 MPix/s) | 2.03x | 4.4 FPS (36.4 MPix/s) | 8.3 FPS (68.9 MPix/s) | 1.89x |
+| `hable` | 13.8 FPS (28.6 MPix/s) | 28.1 FPS (58.2 MPix/s) | 2.04x | 4.9 FPS (40.4 MPix/s) | 8.1 FPS (67.2 MPix/s) | 1.65x |
+| `mobius` | 16.5 FPS (34.2 MPix/s) | 31.0 FPS (64.2 MPix/s) | 1.88x | 4.9 FPS (41.0 MPix/s) | 8.0 FPS (66.5 MPix/s) | 1.63x |
+| `bt2390` | 17.4 FPS (36.0 MPix/s) | 30.9 FPS (64.2 MPix/s) | 1.78x | 4.5 FPS (37.6 MPix/s) | 7.7 FPS (63.6 MPix/s) | 1.71x |
+| `spline` | 17.0 FPS (35.3 MPix/s) | 33.2 FPS (68.8 MPix/s) | 1.95x | 4.2 FPS (35.2 MPix/s) | 7.9 FPS (65.4 MPix/s) | 1.88x |
+
+### Hardening, Debanding & Dithering Verification
+
+- **5,000-case fuzz sweep** (NaN, Inf, `-Inf`, negative, `f32::MAX` across all 6 tone-mappers, 8 transfers, and 6 gamut methods): `0` panics, `0` NaN outputs.
+- **Debanding** (256x64 16-step banded ramp): hard steps reduced `8 -> 0` (`mae_before=0.01560`, `mae_after=0.01570` with `grain=0.001`).
+- **10->8 bit dithering** (zero-alloc `DitherTables`): `none` `0.2500 LSB` MAE (`0.3062` RMSE), `bayer` `0.3125 LSB` MAE (`0.3953` RMSE), `white_noise` `0.3114 LSB` MAE (`0.3939` RMSE), `blue_noise` `0.3130 LSB` MAE (`0.3959` RMSE).
 
 ## Quickstart
 

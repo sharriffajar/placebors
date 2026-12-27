@@ -106,6 +106,71 @@ pub fn dither_offset(
     }
 }
 
+/// Precomputed dither tables to avoid per-frame allocations.
+#[derive(Debug, Clone)]
+pub struct DitherTables {
+    pub bayer8: Vec<f32>,
+    pub blue32: Vec<f32>,
+}
+
+impl Default for DitherTables {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DitherTables {
+    pub fn new() -> Self {
+        Self {
+            bayer8: generate_bayer_matrix(8),
+            blue32: generate_blue_noise(32),
+        }
+    }
+}
+
+/// Quantizes a float RGB frame `[0, 1]` to 8-bit RGB using precomputed [`DitherTables`]
+/// with zero per-frame heap allocations.
+pub fn dither_frame_f32_to_u8_with_tables(
+    src_rgb: &[f32],
+    dst_u8: &mut [u8],
+    width: usize,
+    height: usize,
+    method: DitherMethod,
+    seed: u32,
+    tables: &DitherTables,
+) {
+    let total = width * height * 3;
+    assert!(src_rgb.len() >= total);
+    assert!(dst_u8.len() >= total);
+    let bayer8 = tables.bayer8.as_slice();
+    let blue32 = tables.blue32.as_slice();
+
+    for y in 0..height {
+        let row_start = y * width * 3;
+        let src_row = &src_rgb[row_start..row_start + width * 3];
+        let dst_row = &mut dst_u8[row_start..row_start + width * 3];
+        let bayer_row = (y & 7) * 8;
+        let blue_row = (y & 31) * 32;
+        let x_shift = seed as usize & 31;
+
+        for (x, (sp, dp)) in src_row
+            .chunks_exact(3)
+            .zip(dst_row.chunks_exact_mut(3))
+            .enumerate()
+        {
+            let off = match method {
+                DitherMethod::None => 0.0,
+                DitherMethod::Bayer => bayer8[bayer_row + (x & 7)] - 0.5,
+                DitherMethod::WhiteNoise => hash_noise(x as u32, y as u32, seed) - 0.5,
+                DitherMethod::BlueNoise => blue32[blue_row + ((x + x_shift) & 31)] - 0.5,
+            };
+            dp[0] = (sp[0].clamp(0.0, 1.0) * 255.0 + off).clamp(0.0, 255.0).round() as u8;
+            dp[1] = (sp[1].clamp(0.0, 1.0) * 255.0 + off).clamp(0.0, 255.0).round() as u8;
+            dp[2] = (sp[2].clamp(0.0, 1.0) * 255.0 + off).clamp(0.0, 255.0).round() as u8;
+        }
+    }
+}
+
 /// Quantizes a float RGB frame `[0, 1]` to 8-bit RGB using the selected dither method.
 pub fn dither_frame_f32_to_u8(
     src_rgb: &[f32],
@@ -115,22 +180,8 @@ pub fn dither_frame_f32_to_u8(
     method: DitherMethod,
     seed: u32,
 ) {
-    assert!(src_rgb.len() >= width * height * 3);
-    assert!(dst_u8.len() >= width * height * 3);
-    let bayer8 = generate_bayer_matrix(8);
-    let blue32 = generate_blue_noise(32);
-
-    for y in 0..height {
-        let row = y * width * 3;
-        for x in 0..width {
-            let off = dither_offset(method, x, y, seed, &bayer8, &blue32);
-            let idx = row + x * 3;
-            for c in 0..3 {
-                let v = (src_rgb[idx + c].clamp(0.0, 1.0) * 255.0 + off).clamp(0.0, 255.0);
-                dst_u8[idx + c] = v.round() as u8;
-            }
-        }
-    }
+    let tables = DitherTables::new();
+    dither_frame_f32_to_u8_with_tables(src_rgb, dst_u8, width, height, method, seed, &tables);
 }
 
 /// Parameters for neighborhood gradient-threshold debanding.

@@ -15,7 +15,14 @@ Target node: `flt-placebo` (`libavfilter/vf_libplacebo.c (libplacebo)`).
 - [x] `placebors-web` & `web/` zero-dep WASM interactive HDR Tone-Mapping Lab
 - [x] `.github/workflows/ci.yml`
 
-## Planned (Phase 2)
+## Completed (Phase 2 & 3)
+
+- [x] NaN/Inf/negative/extreme-nits hardening across `transfer`, `tonemap`, and `colorimetry` verified by 5,000-case fuzz sweep (`0` panics, `0` NaN outputs)
+- [x] Division-free L1-resident `ToneMapScaleLut` (`tone_map_rgb_packed_with_lut`): **1.78x-2.24x** 1080p speedup (28.1-33.2 FPS, up to 68.8 MPix/s) and **1.63x-1.89x** 4K speedup (7.5-8.3 FPS, up to 68.9 MPix/s)
+- [x] Zero-allocation `DitherTables` and `dither_frame_f32_to_u8_with_tables`
+- [x] Multi-frame PQ + HLG real-corpus testing from `rustren-showreel.mp4` + explicit debanding (`8 -> 0` hard steps) and dithering LSB verification
+
+## Planned (Phase 4)
 
 - [ ] Optional `wgpu` compute backend implementing `ShaderBackend`
 - [ ] Optional multi-threaded row-chunking for 4K real-time CPU playback

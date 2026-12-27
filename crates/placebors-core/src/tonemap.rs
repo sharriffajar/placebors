@@ -103,9 +103,32 @@ fn hable_partial(x: f32) -> f32 {
 /// into target display normalized linear luminance `[0, 1]`.
 #[inline]
 pub fn tone_map_scalar(luma_nits: f32, params: &ToneMapParams) -> f32 {
-    let dst_peak = params.dst_peak_nits.max(1.0);
-    let src_peak = params.src_peak_nits.max(dst_peak);
-    let x_nits = (luma_nits * params.exposure).max(0.0);
+    if !luma_nits.is_finite() {
+        return if luma_nits.is_infinite() && luma_nits.is_sign_positive() {
+            1.0
+        } else {
+            0.0
+        };
+    }
+    let dst_peak = if params.dst_peak_nits.is_finite() {
+        params.dst_peak_nits.max(1.0)
+    } else {
+        SDR_REFERENCE_NITS
+    };
+    let src_peak = if params.src_peak_nits.is_finite() {
+        params.src_peak_nits.max(dst_peak)
+    } else {
+        PQ_MAX_NITS.max(dst_peak)
+    };
+    let exposure = if params.exposure.is_finite() {
+        params.exposure.max(0.0)
+    } else {
+        1.0
+    };
+    let x_nits = (luma_nits * exposure).max(0.0);
+    if !x_nits.is_finite() {
+        return 1.0;
+    }
     if x_nits <= 0.0 {
         return 0.0;
     }
@@ -116,22 +139,22 @@ pub fn tone_map_scalar(luma_nits: f32, params: &ToneMapParams) -> f32 {
             // Extended Reinhard with white point matching src_peak.
             let c = params.contrast.clamp(0.05, 0.95);
             let offset = (1.0 - c) / c;
-            let x = x_nits / dst_peak;
-            let p = src_peak / dst_peak;
+            let x = (x_nits / dst_peak).min(src_peak / dst_peak);
+            let p = (src_peak / dst_peak).max(1.0);
             let num = x * (1.0 + x / (p * p));
             let den = x + offset * 0.25 + 1.0 - offset * 0.25;
             (num / den.max(1e-6)).clamp(0.0, 1.0)
         }
         ToneMapMethod::Hable => {
-            let x = x_nits / dst_peak;
             let w = (src_peak / dst_peak).max(1.0);
+            let x = (x_nits / dst_peak).min(w * 2.0);
             let mapped = hable_partial(x) / hable_partial(w).max(1e-6);
             mapped.clamp(0.0, 1.0)
         }
         ToneMapMethod::Mobius => {
             // Mobius linear-below-j, hyperbolic-above-j transition.
-            let x = x_nits / dst_peak;
             let p = (src_peak / dst_peak).max(1.001);
+            let x = (x_nits / dst_peak).min(p * 2.0);
             let j = params.knee_default.clamp(0.01, 0.95);
             if x <= j {
                 return x.clamp(0.0, 1.0);
@@ -140,7 +163,11 @@ pub fn tone_map_scalar(luma_nits: f32, params: &ToneMapParams) -> f32 {
             let b = (j * j - 2.0 * j * p + p) / (p - 1.0).max(1e-6);
             let m = (b * b + 2.0 * b * j + j * j) / (b - a).max(1e-6);
             let out = m * (x + a) / (x + b).max(1e-6);
-            out.clamp(0.0, 1.0)
+            if !out.is_finite() {
+                0.0
+            } else {
+                out.clamp(0.0, 1.0)
+            }
         }
         ToneMapMethod::Bt2390 => {
             // ITU-R BT.2390-9 EETF in PQ domain.
@@ -260,10 +287,25 @@ pub fn tone_map_rgb(
     dst_primaries: Primaries,
     params: &ToneMapParams,
 ) -> [f32; 3] {
+    let clean = |c: f32| {
+        if c.is_finite() {
+            c.clamp(0.0, 1e9)
+        } else if c.is_infinite() && c.is_sign_positive() {
+            PQ_MAX_NITS
+        } else {
+            0.0
+        }
+    };
+    let rgb_nits = [clean(rgb_nits[0]), clean(rgb_nits[1]), clean(rgb_nits[2])];
     let mat = gamut_conversion_matrix(src_primaries, dst_primaries);
     let mapped = mat.apply(rgb_nits);
-    let luma = luminance(mapped, dst_primaries).max(0.0);
-    if luma <= 1e-6 {
+    let mapped = [
+        if mapped[0].is_finite() { mapped[0] } else { 0.0 },
+        if mapped[1].is_finite() { mapped[1] } else { 0.0 },
+        if mapped[2].is_finite() { mapped[2] } else { 0.0 },
+    ];
+    let luma = luminance(mapped, dst_primaries);
+    if !luma.is_finite() || luma <= 1e-6 {
         return [0.0, 0.0, 0.0];
     }
     let target_luma = tone_map_scalar(luma, params);
@@ -309,6 +351,113 @@ pub fn tone_map_frame_nits(
     }
 }
 
+/// Precomputed division-free scale LUT (`tone_map_scalar(luma) / luma`).
+/// Fits in L1 data cache (4096 * 4 B = 16 KB) for high-throughput 1080p/4K processing.
+#[derive(Debug, Clone)]
+pub struct ToneMapScaleLut {
+    scales: Vec<f32>,
+    inv_peak_scaled: f32,
+    max_i: usize,
+    max_idx: f32,
+    exposure: f32,
+}
+
+impl ToneMapScaleLut {
+    pub fn new(params: &ToneMapParams, size: usize) -> Self {
+        let len = size.clamp(256, 8192);
+        let src_peak = if params.src_peak_nits.is_finite() {
+            params.src_peak_nits.max(params.dst_peak_nits).max(1.0)
+        } else {
+            PQ_MAX_NITS
+        };
+        let exp = if params.exposure.is_finite() {
+            params.exposure.max(0.0)
+        } else {
+            1.0
+        };
+        let mut scales = vec![0.0f32; len];
+        let inv = 1.0 / (len - 1) as f32;
+        for (i, slot) in scales.iter_mut().enumerate() {
+            let luma = if i == 0 {
+                (0.5 * inv) * src_peak
+            } else {
+                (i as f32 * inv) * src_peak
+            };
+            let mapped = tone_map_scalar(luma, params);
+            let s = (mapped * exp) / luma.max(1e-6);
+            *slot = if s.is_finite() { s } else { 0.0 };
+        }
+        Self {
+            scales,
+            inv_peak_scaled: (len - 1) as f32 / src_peak,
+            max_i: len - 1,
+            max_idx: (len - 1) as f32,
+            exposure: exp,
+        }
+    }
+
+    #[inline]
+    pub fn sample_scale(&self, luma_nits: f32) -> f32 {
+        if !luma_nits.is_finite() || luma_nits <= 0.0 {
+            return 0.0;
+        }
+        let u = (luma_nits * self.inv_peak_scaled).clamp(0.0, self.max_idx);
+        let idx = (u as usize).min(self.max_i);
+        self.scales[idx]
+    }
+}
+
+/// Zero-allocation fast tone-map pass using a prebuilt [`ToneMapScaleLut`].
+/// Eliminates per-pixel floating-point division and enables tight register-resident loops.
+pub fn tone_map_rgb_packed_with_lut(
+    src_nits: &[f32],
+    dst_out: &mut [f32],
+    src_primaries: Primaries,
+    dst_primaries: Primaries,
+    lut: &ToneMapScaleLut,
+) {
+    let table = lut.scales.as_slice();
+    let max_i = lut.max_i;
+    let inv_peak_scaled = lut.inv_peak_scaled;
+    let w = dst_primaries.luma_weights();
+    let exp = lut.exposure;
+    let kr = w[0] * exp;
+    let kg = w[1] * exp;
+    let kb = w[2] * exp;
+    let same = src_primaries == dst_primaries;
+
+    if same {
+        for (src, dst) in src_nits.chunks_exact(3).zip(dst_out.chunks_exact_mut(3)) {
+            let r = src[0];
+            let g = src[1];
+            let b = src[2];
+            let luma = (kr * r + kg * g + kb * b).max(0.0);
+            let idx = ((luma * inv_peak_scaled) as usize).min(max_i);
+            let scale = table[idx];
+            dst[0] = (r * scale).clamp(0.0, 1.0);
+            dst[1] = (g * scale).clamp(0.0, 1.0);
+            dst[2] = (b * scale).clamp(0.0, 1.0);
+        }
+    } else {
+        let m = gamut_conversion_matrix(src_primaries, dst_primaries).m;
+        // Fold luma weights into rows to reduce arithmetic in the pixel loop.
+        for (src, dst) in src_nits.chunks_exact(3).zip(dst_out.chunks_exact_mut(3)) {
+            let r0 = src[0];
+            let g0 = src[1];
+            let b0 = src[2];
+            let r = m[0][0] * r0 + m[0][1] * g0 + m[0][2] * b0;
+            let g = m[1][0] * r0 + m[1][1] * g0 + m[1][2] * b0;
+            let b = m[2][0] * r0 + m[2][1] * g0 + m[2][2] * b0;
+            let luma = (kr * r + kg * g + kb * b).max(0.0);
+            let idx = ((luma * inv_peak_scaled) as usize).min(max_i);
+            let scale = table[idx];
+            dst[0] = (r * scale).clamp(0.0, 1.0);
+            dst[1] = (g * scale).clamp(0.0, 1.0);
+            dst[2] = (b * scale).clamp(0.0, 1.0);
+        }
+    }
+}
+
 /// Fast linear-only LUT tone-map pass on packed RGB f32 slices (length = pixels * 3),
 /// outputting encoded RGB f32 in `[0, 1]`. Zero allocations inside the pixel loop.
 pub fn tone_map_rgb_packed_fast(
@@ -318,66 +467,8 @@ pub fn tone_map_rgb_packed_fast(
     dst_primaries: Primaries,
     params: &ToneMapParams,
 ) {
-    let lut = ToneMapLut::new(params, 2048);
-    let table = lut.table.as_slice();
-    let max_i = table.len() - 1;
-    let max_idx = max_i as f32;
-    let inv_peak_scaled = lut.inv_peak * max_idx;
-    let w = dst_primaries.luma_weights();
-    let exp = params.exposure;
-    let m = gamut_conversion_matrix(src_primaries, dst_primaries).m;
-    let same = src_primaries == dst_primaries;
-
-    if same {
-        for (src, dst) in src_nits.chunks_exact(3).zip(dst_out.chunks_exact_mut(3)) {
-            let r = src[0];
-            let g = src[1];
-            let b = src[2];
-            let luma = (w[0] * r + w[1] * g + w[2] * b).max(0.0) * exp;
-            if luma <= 1e-6 {
-                dst[0] = 0.0;
-                dst[1] = 0.0;
-                dst[2] = 0.0;
-            } else {
-                let u = (luma * inv_peak_scaled).clamp(0.0, max_idx);
-                let idx = (u as usize).min(max_i);
-                let next = (idx + 1).min(max_i);
-                let frac = u - idx as f32;
-                let a = table[idx];
-                let mapped = a + (table[next] - a) * frac;
-                let scale = (mapped * exp) / luma;
-                dst[0] = (r * scale).clamp(0.0, 1.0);
-                dst[1] = (g * scale).clamp(0.0, 1.0);
-                dst[2] = (b * scale).clamp(0.0, 1.0);
-            }
-        }
-    } else {
-        for (src, dst) in src_nits.chunks_exact(3).zip(dst_out.chunks_exact_mut(3)) {
-            let r0 = src[0];
-            let g0 = src[1];
-            let b0 = src[2];
-            let r = m[0][0] * r0 + m[0][1] * g0 + m[0][2] * b0;
-            let g = m[1][0] * r0 + m[1][1] * g0 + m[1][2] * b0;
-            let b = m[2][0] * r0 + m[2][1] * g0 + m[2][2] * b0;
-            let luma = (w[0] * r + w[1] * g + w[2] * b).max(0.0) * exp;
-            if luma <= 1e-6 {
-                dst[0] = 0.0;
-                dst[1] = 0.0;
-                dst[2] = 0.0;
-            } else {
-                let u = (luma * inv_peak_scaled).clamp(0.0, max_idx);
-                let idx = (u as usize).min(max_i);
-                let next = (idx + 1).min(max_i);
-                let frac = u - idx as f32;
-                let a = table[idx];
-                let mapped = a + (table[next] - a) * frac;
-                let scale = (mapped * exp) / luma;
-                dst[0] = (r * scale).clamp(0.0, 1.0);
-                dst[1] = (g * scale).clamp(0.0, 1.0);
-                dst[2] = (b * scale).clamp(0.0, 1.0);
-            }
-        }
-    }
+    let lut = ToneMapScaleLut::new(params, 4096);
+    tone_map_rgb_packed_with_lut(src_nits, dst_out, src_primaries, dst_primaries, &lut);
 }
 
 #[cfg(test)]

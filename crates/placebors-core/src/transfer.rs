@@ -74,6 +74,13 @@ impl Transfer {
 /// For PQ, `1.0` corresponds to 10,000 nits. For HLG, this returns scene-linear `[0, 1]`.
 #[inline]
 pub fn eotf(transfer: Transfer, v: f32) -> f32 {
+    if !v.is_finite() {
+        return if v.is_sign_positive() && v.is_infinite() {
+            1.0
+        } else {
+            0.0
+        };
+    }
     if v <= 0.0 {
         return 0.0;
     }
@@ -122,6 +129,13 @@ pub fn eotf(transfer: Transfer, v: f32) -> f32 {
 /// Evaluates the normalized OETF (linear light -> encoded signal in `[0, 1]`).
 #[inline]
 pub fn oetf(transfer: Transfer, linear: f32) -> f32 {
+    if !linear.is_finite() {
+        return if linear.is_sign_positive() && linear.is_infinite() {
+            1.0
+        } else {
+            0.0
+        };
+    }
     if linear <= 0.0 {
         return 0.0;
     }
@@ -166,6 +180,13 @@ pub fn oetf(transfer: Transfer, linear: f32) -> f32 {
 /// Decodes a signal value directly into absolute linear luminance in nits.
 #[inline]
 pub fn eotf_nits(transfer: Transfer, v: f32, peak_nits: f32) -> f32 {
+    if !v.is_finite() || v <= 0.0 {
+        return if v.is_infinite() && v.is_sign_positive() {
+            transfer.nominal_peak_nits()
+        } else {
+            0.0
+        };
+    }
     let lin = eotf(transfer, v);
     match transfer {
         Transfer::Pq => lin * PQ_MAX_NITS,
@@ -192,8 +213,12 @@ pub fn eotf_nits(transfer: Transfer, v: f32, peak_nits: f32) -> f32 {
 /// Encodes absolute linear luminance in nits into the target transfer signal.
 #[inline]
 pub fn oetf_nits(transfer: Transfer, nits: f32, peak_nits: f32) -> f32 {
-    if nits <= 0.0 {
-        return 0.0;
+    if !nits.is_finite() || nits <= 0.0 {
+        return if nits.is_infinite() && nits.is_sign_positive() {
+            1.0
+        } else {
+            0.0
+        };
     }
     let scale = match transfer {
         Transfer::Pq => PQ_MAX_NITS,

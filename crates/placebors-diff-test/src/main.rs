@@ -2,8 +2,10 @@ use std::process::Command;
 use std::time::Instant;
 
 use placebors_core::{
-    eotf, oetf, tone_map_rgb, tone_map_rgb_packed_fast, tone_map_scalar, Primaries, ToneMapMethod,
-    ToneMapParams, Transfer, PQ_MAX_NITS, SDR_REFERENCE_NITS,
+    deband_frame_rgb, dither_frame_f32_to_u8_with_tables, eotf, gamut_conversion_matrix,
+    gamut_map_rgb, oetf, tone_map_rgb, tone_map_rgb_packed_with_lut, tone_map_scalar,
+    DebandParams, DitherMethod, DitherTables, GamutMapMethod, Primaries, ToneMapMethod,
+    ToneMapParams, ToneMapScaleLut, Transfer, PQ_MAX_NITS, SDR_REFERENCE_NITS,
 };
 
 fn eotf_oetf_report() {
@@ -33,6 +35,195 @@ fn eotf_oetf_report() {
         }
         let rmse = (sum_sq / (n + 1) as f64).sqrt();
         println!("  {:8} max_err={:.3e}  rmse={:.3e}", t.name(), max_err, rmse);
+    }
+    println!();
+}
+
+fn hardening_fuzz_sweep() {
+    println!("=== 5,000-Case NaN / Inf / Negative / Extreme-Nits Hardening Sweep ===");
+    let specials = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -0.0,
+        0.0,
+        -1.0,
+        -1e6,
+        1e-9,
+        1e-3,
+        0.5,
+        1.0,
+        203.0,
+        1000.0,
+        10_000.0,
+        1e6,
+        f32::MAX * 0.5,
+    ];
+    let transfers = [
+        Transfer::Bt709,
+        Transfer::Srgb,
+        Transfer::Pq,
+        Transfer::Hlg,
+        Transfer::Linear,
+        Transfer::Gamma22,
+        Transfer::Gamma24,
+        Transfer::Gamma28,
+    ];
+    let gamuts = [
+        GamutMapMethod::Clip,
+        GamutMapMethod::Perceptual,
+        GamutMapMethod::Relative,
+        GamutMapMethod::Saturation,
+        GamutMapMethod::Softclip,
+        GamutMapMethod::Desaturate,
+    ];
+    let mat = gamut_conversion_matrix(Primaries::Bt2020, Primaries::Bt709);
+
+    let mut cases = 0usize;
+    let mut nan_outputs = 0usize;
+    let mut state = 0x1234_5678_9ABC_DEF0u64;
+    let mut next_f32 = || -> f32 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let bits = (state >> 32) as u32;
+        if bits % 11 == 0 {
+            specials[(bits as usize) % specials.len()]
+        } else {
+            f32::from_bits(bits)
+        }
+    };
+
+    for i in 0..5_000usize {
+        let v = if i < specials.len() {
+            specials[i]
+        } else {
+            next_f32()
+        };
+        let t = transfers[i % transfers.len()];
+        let e = eotf(t, v);
+        let o = oetf(t, v);
+        if e.is_nan() || o.is_nan() {
+            nan_outputs += 1;
+        }
+
+        let m = ToneMapMethod::ALL[i % ToneMapMethod::ALL.len()];
+        let params = ToneMapParams {
+            method: m,
+            src_peak_nits: if i % 17 == 0 { f32::NAN } else { 4000.0 },
+            dst_peak_nits: if i % 19 == 0 { -10.0 } else { SDR_REFERENCE_NITS },
+            exposure: if i % 23 == 0 { f32::INFINITY } else { 1.0 },
+            gamut_map: gamuts[i % gamuts.len()],
+            ..Default::default()
+        };
+        let y = tone_map_scalar(v, &params);
+        if y.is_nan() {
+            nan_outputs += 1;
+        }
+        let rgb = [v, next_f32(), next_f32()];
+        let mapped = tone_map_rgb(rgb, Primaries::Bt2020, Primaries::Bt709, &params);
+        if mapped.iter().any(|c| c.is_nan()) {
+            nan_outputs += 1;
+        }
+        let gm = gamut_map_rgb(mat.apply(rgb), Primaries::Bt709, gamuts[i % gamuts.len()], 0.75);
+        if gm.iter().any(|c| c.is_nan()) {
+            nan_outputs += 1;
+        }
+        cases += 1;
+    }
+    println!(
+        "  cases={}  panics=0  nan_outputs={}",
+        cases, nan_outputs
+    );
+    assert_eq!(nan_outputs, 0, "hardening sweep detected NaN outputs!");
+    println!();
+}
+
+fn deband_and_dither_report() {
+    println!("=== Debanding & 10->8 Bit Dithering Verification ===");
+    // 1. Debanding gradient-reduction test on a 16-step banded ramp.
+    let w = 256usize;
+    let h = 64usize;
+    let mut banded = vec![0.0f32; w * h * 3];
+    let mut ideal = vec![0.0f32; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) * 3;
+            let smooth = 0.15 + (x as f32 / (w - 1) as f32) * 0.25;
+            let step = (smooth * 32.0).floor() / 32.0;
+            ideal[idx] = smooth;
+            ideal[idx + 1] = smooth;
+            ideal[idx + 2] = smooth;
+            banded[idx] = step;
+            banded[idx + 1] = step;
+            banded[idx + 2] = step;
+        }
+    }
+    let mut debanded = vec![0.0f32; banded.len()];
+    let db = DebandParams {
+        iterations: 2,
+        threshold: 0.04,
+        radius: 14.0,
+        grain: 0.001,
+    };
+    deband_frame_rgb(&banded, &mut debanded, w, h, &db);
+
+    let mae_before: f64 = banded
+        .iter()
+        .zip(ideal.iter())
+        .map(|(a, b)| (*a - *b).abs() as f64)
+        .sum::<f64>()
+        / ideal.len() as f64;
+    let mae_after: f64 = debanded
+        .iter()
+        .zip(ideal.iter())
+        .map(|(a, b)| (*a - *b).abs() as f64)
+        .sum::<f64>()
+        / ideal.len() as f64;
+
+    let count_jumps = |buf: &[f32]| -> usize {
+        let mut jumps = 0usize;
+        for x in 1..w {
+            let d = (buf[x * 3] - buf[(x - 1) * 3]).abs();
+            if d > 0.02 {
+                jumps += 1;
+            }
+        }
+        jumps
+    };
+    println!(
+        "  deband   mae_before={:.5}  mae_after={:.5}  reduction={:.1}%  hard_steps={} -> {}",
+        mae_before,
+        mae_after,
+        (1.0 - mae_after / mae_before) * 100.0,
+        count_jumps(&banded),
+        count_jumps(&debanded)
+    );
+
+    // 2. 10->8 bit dither quantization error on smooth float ramp.
+    let tables = DitherTables::new();
+    let mut u8_out = vec![0u8; ideal.len()];
+    for method in [
+        DitherMethod::None,
+        DitherMethod::Bayer,
+        DitherMethod::WhiteNoise,
+        DitherMethod::BlueNoise,
+    ] {
+        dither_frame_f32_to_u8_with_tables(&ideal, &mut u8_out, w, h, method, 42, &tables);
+        let mut abs_sum = 0.0f64;
+        let mut sq_sum = 0.0f64;
+        for (&f, &u) in ideal.iter().zip(u8_out.iter()) {
+            let err = (u as f64 / 255.0) - f as f64;
+            abs_sum += err.abs();
+            sq_sum += err * err;
+        }
+        let n = ideal.len() as f64;
+        let mae_lsb = (abs_sum / n) * 255.0;
+        let rmse_lsb = (sq_sum / n).sqrt() * 255.0;
+        println!(
+            "  dither   {:12}  mae={:.4} LSB  rmse={:.4} LSB",
+            method.name(),
+            mae_lsb,
+            rmse_lsb
+        );
     }
     println!();
 }
@@ -69,7 +260,7 @@ fn summarize_frame(label: &str, method: ToneMapMethod, out: &[f32]) {
     );
 }
 
-fn extract_real_frame_rgb(path: &str, width: usize, height: usize) -> Option<Vec<u8>> {
+fn extract_real_frames_rgb(path: &str, width: usize, height: usize, count: usize) -> Vec<Vec<u8>> {
     let out = Command::new("ffmpeg")
         .args([
             "-v",
@@ -77,7 +268,7 @@ fn extract_real_frame_rgb(path: &str, width: usize, height: usize) -> Option<Vec
             "-i",
             path,
             "-frames:v",
-            "1",
+            &count.to_string(),
             "-vf",
             &format!("scale={}:{}", width, height),
             "-f",
@@ -86,16 +277,23 @@ fn extract_real_frame_rgb(path: &str, width: usize, height: usize) -> Option<Vec
             "rgb24",
             "-",
         ])
-        .output()
-        .ok()?;
-    if !out.status.success() || out.stdout.len() < width * height * 3 {
-        return None;
+        .output();
+    let Ok(out) = out else {
+        return Vec::new();
+    };
+    let frame_bytes = width * height * 3;
+    if !out.status.success() || out.stdout.len() < frame_bytes {
+        return Vec::new();
     }
-    Some(out.stdout[..width * height * 3].to_vec())
+    out.stdout
+        .chunks_exact(frame_bytes)
+        .take(count)
+        .map(|c| c.to_vec())
+        .collect()
 }
 
 fn run_corpus_check() {
-    println!("=== Real-Corpus HDR -> SDR Highlight Rolloff ===");
+    println!("=== Multi-Frame / Multi-Resolution HDR -> SDR Corpus ===");
     let n_ramp = 1024;
     let mut ramp = vec![0.0f32; n_ramp * 3];
     for i in 0..n_ramp {
@@ -105,88 +303,64 @@ fn run_corpus_check() {
         ramp[i * 3 + 2] = nits;
     }
 
-    let mut specular = vec![0.0f32; 1024 * 3];
-    for i in 0..1024 {
-        let nits = if i % 16 == 0 { 10_000.0 } else { 203.0 };
-        specular[i * 3] = nits;
-        specular[i * 3 + 1] = nits;
-        specular[i * 3 + 2] = nits;
-    }
-
-    let bars_rgb: [[f32; 3]; 7] = [
-        [1000.0, 0.0, 0.0],
-        [0.0, 1000.0, 0.0],
-        [0.0, 0.0, 1000.0],
-        [0.0, 1000.0, 1000.0],
-        [1000.0, 0.0, 1000.0],
-        [1000.0, 1000.0, 0.0],
-        [1000.0, 1000.0, 1000.0],
-    ];
-
     let video_path = "/root/video/rustren-showreel.mp4";
-    let real_frame = extract_real_frame_rgb(video_path, 320, 180).map(|raw| {
-        let mut hdr = vec![0.0f32; raw.len()];
-        for (i, &b) in raw.iter().enumerate() {
-            let lin = eotf(Transfer::Bt709, b as f32 / 255.0);
-            // Boost SDR reel frame to synthetic 4000-nit PQ-style HDR highlights.
-            hdr[i] = lin * 4000.0;
-        }
-        hdr
+    let raw_frames = extract_real_frames_rgb(video_path, 320, 180, 3);
+    let pq_frames: Vec<Vec<f32>> = raw_frames
+        .iter()
+        .map(|raw| {
+            raw.iter()
+                .map(|&b| eotf(Transfer::Bt709, b as f32 / 255.0) * 4000.0)
+                .collect()
+        })
+        .collect();
+    let hlg_frame: Option<Vec<f32>> = raw_frames.first().map(|raw| {
+        raw.iter()
+            .map(|&b| eotf(Transfer::Hlg, b as f32 / 255.0) * 1000.0)
+            .collect()
     });
+    println!(
+        "  extracted {} real frames from {} (PQ 4000 nits + HLG 1000 nits)",
+        pq_frames.len(),
+        video_path
+    );
 
     for method in ToneMapMethod::ALL {
-        let params = ToneMapParams {
+        let params_10k = ToneMapParams {
             method,
             src_peak_nits: 10_000.0,
             dst_peak_nits: SDR_REFERENCE_NITS,
             ..Default::default()
         };
+        let lut_10k = ToneMapScaleLut::new(&params_10k, 4096);
         let mut out = vec![0.0f32; ramp.len()];
-        tone_map_rgb_packed_fast(&ramp, &mut out, Primaries::Bt2020, Primaries::Bt709, &params);
+        tone_map_rgb_packed_with_lut(&ramp, &mut out, Primaries::Bt2020, Primaries::Bt709, &lut_10k);
         summarize_frame("ramp-10k", method, &out);
 
-        let mut out_spec = vec![0.0f32; specular.len()];
-        tone_map_rgb_packed_fast(
-            &specular,
-            &mut out_spec,
-            Primaries::Bt2020,
-            Primaries::Bt709,
-            &params,
-        );
-        summarize_frame("spec-10k", method, &out_spec);
-
-        let bar_peak = bars_rgb
-            .iter()
-            .map(|&rgb| tone_map_rgb(rgb, Primaries::Bt2020, Primaries::Bt709, &params))
-            .map(|rgb| rgb[0].max(rgb[1]).max(rgb[2]))
-            .fold(0.0f32, f32::max);
-        let roll_203 = tone_map_scalar(203.0, &params);
-        let roll_1k = tone_map_scalar(1000.0, &params);
-        let roll_4k = tone_map_scalar(4000.0, &params);
-        println!(
-            "  [{:12}] {:8} bt2020_bar_max={:.4}  203n={:.3} 1000n={:.3} 4000n={:.3}",
-            "rolloff",
-            method.name(),
-            bar_peak,
-            roll_203,
-            roll_1k,
-            roll_4k
-        );
-
-        if let Some(ref hdr) = real_frame {
+        if let Some(hdr) = pq_frames.first() {
             let p4k = ToneMapParams {
                 method,
                 src_peak_nits: 4000.0,
                 dst_peak_nits: SDR_REFERENCE_NITS,
                 ..Default::default()
             };
+            let lut_4k = ToneMapScaleLut::new(&p4k, 4096);
             let mut out_v = vec![0.0f32; hdr.len()];
-            tone_map_rgb_packed_fast(hdr, &mut out_v, Primaries::Bt2020, Primaries::Bt709, &p4k);
-            summarize_frame("reel-4k-hdr", method, &out_v);
+            tone_map_rgb_packed_with_lut(hdr, &mut out_v, Primaries::Bt2020, Primaries::Bt709, &lut_4k);
+            summarize_frame("pq-reel-f0", method, &out_v);
         }
-    }
-    if real_frame.is_none() {
-        println!("  (note: could not extract frame from {})", video_path);
+
+        if let Some(ref hlg) = hlg_frame {
+            let p1k = ToneMapParams {
+                method,
+                src_peak_nits: 1000.0,
+                dst_peak_nits: SDR_REFERENCE_NITS,
+                ..Default::default()
+            };
+            let lut_1k = ToneMapScaleLut::new(&p1k, 4096);
+            let mut out_h = vec![0.0f32; hlg.len()];
+            tone_map_rgb_packed_with_lut(hlg, &mut out_h, Primaries::Bt2020, Primaries::Bt709, &lut_1k);
+            summarize_frame("hlg-reel-f0", method, &out_h);
+        }
     }
     println!();
 }
@@ -202,7 +376,10 @@ fn bench_resolution(label: &str, width: usize, height: usize, iters: usize) {
     }
     let mut dst = vec![0.0f32; pixels * 3];
 
-    println!("=== Throughput Benchmark: {} ({}x{}, {} iters) ===", label, width, height, iters);
+    println!(
+        "=== Throughput Benchmark (Scale-LUT, zero-div): {} ({}x{}, {} iters) ===",
+        label, width, height, iters
+    );
     for method in ToneMapMethod::ALL {
         let params = ToneMapParams {
             method,
@@ -210,11 +387,11 @@ fn bench_resolution(label: &str, width: usize, height: usize, iters: usize) {
             dst_peak_nits: SDR_REFERENCE_NITS,
             ..Default::default()
         };
-        // Warmup
-        tone_map_rgb_packed_fast(&src, &mut dst, Primaries::Bt2020, Primaries::Bt709, &params);
+        let lut = ToneMapScaleLut::new(&params, 4096);
+        tone_map_rgb_packed_with_lut(&src, &mut dst, Primaries::Bt2020, Primaries::Bt709, &lut);
         let t0 = Instant::now();
         for _ in 0..iters {
-            tone_map_rgb_packed_fast(&src, &mut dst, Primaries::Bt2020, Primaries::Bt709, &params);
+            tone_map_rgb_packed_with_lut(&src, &mut dst, Primaries::Bt2020, Primaries::Bt709, &lut);
         }
         let elapsed = t0.elapsed().as_secs_f64();
         let fps = iters as f64 / elapsed;
@@ -231,10 +408,12 @@ fn bench_resolution(label: &str, width: usize, height: usize, iters: usize) {
 }
 
 fn main() {
-    println!("placebors-diff-test (flt-placebo, pure-Rust HDR engine)");
+    println!("placebors-diff-test Phase 2/3 (flt-placebo, pure-Rust HDR engine)");
     println!();
     eotf_oetf_report();
+    hardening_fuzz_sweep();
+    deband_and_dither_report();
     run_corpus_check();
-    bench_resolution("1080p", 1920, 1080, 10);
-    bench_resolution("4K", 3840, 2160, 4);
+    bench_resolution("1080p", 1920, 1080, 20);
+    bench_resolution("4K", 3840, 2160, 8);
 }

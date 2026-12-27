@@ -290,6 +290,16 @@ pub fn gamut_map_rgb(
     method: GamutMapMethod,
     threshold: f32,
 ) -> [f32; 3] {
+    let sanitize = |c: f32| -> f32 {
+        if c.is_finite() {
+            c.clamp(-1e6, 1e6)
+        } else if c.is_infinite() && c.is_sign_positive() {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let rgb = [sanitize(rgb[0]), sanitize(rgb[1]), sanitize(rgb[2])];
     match method {
         GamutMapMethod::Clip | GamutMapMethod::Relative => {
             [rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0)]
@@ -369,6 +379,11 @@ pub fn gamut_map_rgb(
             out[0] = (luma + (out[0] - luma) * f).clamp(0.0, 1.0);
             out[1] = (luma + (out[1] - luma) * f).clamp(0.0, 1.0);
             out[2] = (luma + (out[2] - luma) * f).clamp(0.0, 1.0);
+            for c in &mut out {
+                if !c.is_finite() {
+                    *c = 0.0;
+                }
+            }
             out
         }
     }
