@@ -5,6 +5,7 @@ members = [
     "crates/placebors-core",
     "crates/placebors-capi",
     "crates/placebors-diff-test",
+    "crates/placebors-web",
 ]
 
 [workspace.package]
