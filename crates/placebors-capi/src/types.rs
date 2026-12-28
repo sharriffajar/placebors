@@ -129,14 +129,14 @@ pub struct pl_color_repr {
 pub struct pl_tone_map_function {
     pub name: *const c_char,
     pub description: *const c_char,
+    pub scaling: c_int,
     pub map: Option<extern "C" fn(*const c_void, *mut f32)>,
     pub map_inverse: Option<extern "C" fn(*const c_void, *mut f32)>,
+    pub free: Option<extern "C" fn(*mut c_void)>,
     pub param_desc: *const c_char,
     pub param_min: f32,
-    pub param_max: f32,
     pub param_def: f32,
-    pub map_neg: bool,
-    pub tunable_knee: bool,
+    pub param_max: f32,
 }
 
 #[repr(C)]
@@ -144,16 +144,45 @@ pub struct pl_tone_map_function {
 pub struct pl_gamut_map_function {
     pub name: *const c_char,
     pub description: *const c_char,
-    pub map: Option<extern "C" fn(*mut c_void, *const c_void)>,
-    pub init: Option<extern "C" fn(*mut c_void, *const c_void)>,
-    pub uninit: Option<extern "C" fn(*mut c_void)>,
-    pub priv_size: usize,
-    pub bidirectional: bool,
+    pub apply: Option<extern "C" fn(*mut c_void, *const c_void)>,
+    pub complete: bool,
+    pub reserved: usize,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct pl_sigmoid_params {
+    pub center: f32,
+    pub slope: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct pl_blend_params {
+    pub src_rgb: c_int,
+    pub dst_rgb: c_int,
+    pub src_alpha: c_int,
+    pub dst_alpha: c_int,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct pl_filter_config {
+    pub _opaque: [u8; 80],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct pl_filter_preset {
+    pub name: *const c_char,
+    pub filter: *const pl_filter_config,
+    pub description: *const c_char,
 }
 
 // Static descriptor tables only contain immutable C string literals and function pointers.
 unsafe impl Sync for pl_tone_map_function {}
 unsafe impl Sync for pl_gamut_map_function {}
+unsafe impl Sync for pl_filter_preset {}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]

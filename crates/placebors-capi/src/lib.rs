@@ -677,82 +677,172 @@ pub extern "C" fn pl_ipt_lms2rgb() -> pl_matrix3x3 {
 
 // --- Tone mapping ---
 
-static TM_CLIP: pl_tone_map_function = pl_tone_map_function {
+#[no_mangle]
+pub static pl_tone_map_clip: pl_tone_map_function = pl_tone_map_function {
     name: c"clip".as_ptr(),
-    description: c"Hard clipping".as_ptr(),
+    description: c"No tone mapping (clip)".as_ptr(),
+    scaling: 0,
     map: None,
     map_inverse: None,
+    free: None,
     param_desc: std::ptr::null(),
     param_min: 0.0,
-    param_max: 0.0,
     param_def: 0.0,
-    map_neg: false,
-    tunable_knee: false,
+    param_max: 0.0,
 };
 
-static TM_REINHARD: pl_tone_map_function = pl_tone_map_function {
+#[no_mangle]
+pub static pl_tone_map_reinhard: pl_tone_map_function = pl_tone_map_function {
     name: c"reinhard".as_ptr(),
-    description: c"Extended Reinhard".as_ptr(),
+    description: c"Reinhard".as_ptr(),
+    scaling: 0,
     map: None,
     map_inverse: None,
-    param_desc: c"contrast".as_ptr(),
-    param_min: 0.0,
-    param_max: 1.0,
+    free: None,
+    param_desc: c"Contrast".as_ptr(),
+    param_min: 0.001,
     param_def: 0.5,
-    map_neg: false,
-    tunable_knee: false,
+    param_max: 0.99,
 };
 
-static TM_HABLE: pl_tone_map_function = pl_tone_map_function {
+#[no_mangle]
+pub static pl_tone_map_hable: pl_tone_map_function = pl_tone_map_function {
     name: c"hable".as_ptr(),
-    description: c"Uncharted 2 (Hable)".as_ptr(),
+    description: c"Filmic tone-mapping (Hable)".as_ptr(),
+    scaling: 0,
     map: None,
     map_inverse: None,
+    free: None,
     param_desc: std::ptr::null(),
     param_min: 0.0,
-    param_max: 0.0,
     param_def: 0.0,
-    map_neg: false,
-    tunable_knee: false,
+    param_max: 0.0,
 };
 
-static TM_MOBIUS: pl_tone_map_function = pl_tone_map_function {
+#[no_mangle]
+pub static pl_tone_map_mobius: pl_tone_map_function = pl_tone_map_function {
     name: c"mobius".as_ptr(),
-    description: c"Mobius curve".as_ptr(),
+    description: c"Mobius".as_ptr(),
+    scaling: 0,
     map: None,
     map_inverse: None,
-    param_desc: c"transition".as_ptr(),
+    free: None,
+    param_desc: c"Knee point".as_ptr(),
     param_min: 0.0,
-    param_max: 1.0,
     param_def: 0.3,
-    map_neg: false,
-    tunable_knee: true,
+    param_max: 0.99,
 };
 
-static TM_BT2390: pl_tone_map_function = pl_tone_map_function {
-    name: c"bt.2390".as_ptr(),
+#[no_mangle]
+pub static pl_tone_map_bt2390: pl_tone_map_function = pl_tone_map_function {
+    name: c"bt2390".as_ptr(),
     description: c"ITU-R BT.2390 EETF".as_ptr(),
+    scaling: 3,
     map: None,
     map_inverse: None,
+    free: None,
+    param_desc: c"Knee offset".as_ptr(),
+    param_min: 0.5,
+    param_def: 1.0,
+    param_max: 2.0,
+};
+
+#[no_mangle]
+pub static pl_tone_map_bt2446a: pl_tone_map_function = pl_tone_map_function {
+    name: c"bt2446a".as_ptr(),
+    description: c"ITU-R BT.2446 Method A".as_ptr(),
+    scaling: 2,
+    map: None,
+    map_inverse: None,
+    free: None,
     param_desc: std::ptr::null(),
     param_min: 0.0,
-    param_max: 0.0,
     param_def: 0.0,
-    map_neg: false,
-    tunable_knee: false,
+    param_max: 0.0,
 };
 
-static TM_SPLINE: pl_tone_map_function = pl_tone_map_function {
-    name: c"spline".as_ptr(),
-    description: c"Single-pivot Hermite spline".as_ptr(),
+#[no_mangle]
+pub static pl_tone_map_gamma: pl_tone_map_function = pl_tone_map_function {
+    name: c"gamma".as_ptr(),
+    description: c"Gamma function with knee".as_ptr(),
+    scaling: 0,
     map: None,
     map_inverse: None,
-    param_desc: c"knee".as_ptr(),
-    param_min: 0.1,
-    param_max: 0.9,
-    param_def: 0.4,
-    map_neg: false,
-    tunable_knee: true,
+    free: None,
+    param_desc: c"Knee point".as_ptr(),
+    param_min: 0.001,
+    param_def: 0.3,
+    param_max: 1.0,
+};
+
+#[no_mangle]
+pub static pl_tone_map_linear: pl_tone_map_function = pl_tone_map_function {
+    name: c"linear".as_ptr(),
+    description: c"Perceptually linear stretch".as_ptr(),
+    scaling: 3,
+    map: None,
+    map_inverse: None,
+    free: None,
+    param_desc: c"Exposure".as_ptr(),
+    param_min: 0.001,
+    param_def: 1.0,
+    param_max: 10.0,
+};
+
+#[no_mangle]
+pub static pl_tone_map_linear_light: pl_tone_map_function = pl_tone_map_function {
+    name: c"linearlight".as_ptr(),
+    description: c"Linear light stretch".as_ptr(),
+    scaling: 0,
+    map: None,
+    map_inverse: None,
+    free: None,
+    param_desc: c"Exposure".as_ptr(),
+    param_min: 0.001,
+    param_def: 1.0,
+    param_max: 10.0,
+};
+
+#[no_mangle]
+pub static pl_tone_map_spline: pl_tone_map_function = pl_tone_map_function {
+    name: c"spline".as_ptr(),
+    description: c"Single-pivot polynomial spline".as_ptr(),
+    scaling: 3,
+    map: None,
+    map_inverse: None,
+    free: None,
+    param_desc: c"Contrast".as_ptr(),
+    param_min: 0.0,
+    param_def: 0.5,
+    param_max: 1.5,
+};
+
+#[no_mangle]
+pub static pl_tone_map_st2094_10: pl_tone_map_function = pl_tone_map_function {
+    name: c"st2094-10".as_ptr(),
+    description: c"SMPTE ST 2094-10 Annex B.2".as_ptr(),
+    scaling: 2,
+    map: None,
+    map_inverse: None,
+    free: None,
+    param_desc: c"Knee point target".as_ptr(),
+    param_min: 0.0,
+    param_def: 0.7,
+    param_max: 1.0,
+};
+
+#[no_mangle]
+pub static pl_tone_map_st2094_40: pl_tone_map_function = pl_tone_map_function {
+    name: c"st2094-40".as_ptr(),
+    description: c"SMPTE ST 2094-40 Annex B".as_ptr(),
+    scaling: 2,
+    map: None,
+    map_inverse: None,
+    free: None,
+    param_desc: c"Knee point target".as_ptr(),
+    param_min: 0.0,
+    param_def: 0.7,
+    param_max: 1.0,
 };
 
 unsafe fn tm_method_from_fn(func: *const pl_tone_map_function) -> ToneMapMethod {
@@ -762,7 +852,7 @@ unsafe fn tm_method_from_fn(func: *const pl_tone_map_function) -> ToneMapMethod 
     if f.name.is_null() {
         return ToneMapMethod::Bt2390;
     }
-    let name = CStr::from_ptr(f.name).to_str().unwrap_or("bt.2390");
+    let name = CStr::from_ptr(f.name).to_str().unwrap_or("bt2390");
     match name {
         "clip" => ToneMapMethod::Clip,
         "reinhard" => ToneMapMethod::Reinhard,
@@ -784,12 +874,18 @@ pub unsafe extern "C" fn pl_find_tone_map_function(
         return std::ptr::null();
     };
     match s {
-        "clip" => &TM_CLIP,
-        "reinhard" => &TM_REINHARD,
-        "hable" => &TM_HABLE,
-        "mobius" => &TM_MOBIUS,
-        "bt.2390" | "bt2390" => &TM_BT2390,
-        "spline" => &TM_SPLINE,
+        "clip" => &pl_tone_map_clip,
+        "reinhard" => &pl_tone_map_reinhard,
+        "hable" => &pl_tone_map_hable,
+        "mobius" => &pl_tone_map_mobius,
+        "bt.2390" | "bt2390" => &pl_tone_map_bt2390,
+        "bt.2446a" | "bt2446a" => &pl_tone_map_bt2446a,
+        "gamma" => &pl_tone_map_gamma,
+        "linear" => &pl_tone_map_linear,
+        "linearlight" => &pl_tone_map_linear_light,
+        "spline" => &pl_tone_map_spline,
+        "st2094-10" => &pl_tone_map_st2094_10,
+        "st2094-40" => &pl_tone_map_st2094_40,
         _ => std::ptr::null(),
     }
 }
@@ -814,7 +910,7 @@ pub unsafe extern "C" fn pl_tone_map_params_infer(params: *mut pl_tone_map_param
         return;
     };
     if p.function.is_null() {
-        p.function = &TM_BT2390;
+        p.function = &pl_tone_map_bt2390;
     }
     if p.input_max <= 0.0 {
         p.input_max = 1000.0;
@@ -874,64 +970,94 @@ pub unsafe extern "C" fn pl_tone_map_generate(
 
 // --- Gamut mapping ---
 
-static GM_CLIP: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_clip: pl_gamut_map_function = pl_gamut_map_function {
     name: c"clip".as_ptr(),
-    description: c"Hard clipping".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"No gamut mapping (hard clip)".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
 };
 
-static GM_PERCEPTUAL: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_perceptual: pl_gamut_map_function = pl_gamut_map_function {
     name: c"perceptual".as_ptr(),
-    description: c"Perceptual soft gamut compression".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"Perceptual mapping".as_ptr(),
+    apply: None,
+    complete: true,
+    reserved: 0,
 };
 
-static GM_RELATIVE: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_relative: pl_gamut_map_function = pl_gamut_map_function {
     name: c"relative".as_ptr(),
-    description: c"Relative colorimetric clipping".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"Colorimetric clip".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
 };
 
-static GM_SATURATION: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_saturation: pl_gamut_map_function = pl_gamut_map_function {
     name: c"saturation".as_ptr(),
-    description: c"Saturation preserving gamut map".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"Saturation mapping".as_ptr(),
+    apply: None,
+    complete: true,
+    reserved: 0,
 };
 
-static GM_SOFTCLIP: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_absolute: pl_gamut_map_function = pl_gamut_map_function {
+    name: c"absolute".as_ptr(),
+    description: c"Absolute colorimetric clip".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
+};
+
+#[no_mangle]
+pub static pl_gamut_map_darken: pl_gamut_map_function = pl_gamut_map_function {
+    name: c"darken".as_ptr(),
+    description: c"Darken and clip".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
+};
+
+#[no_mangle]
+pub static pl_gamut_map_highlight: pl_gamut_map_function = pl_gamut_map_function {
+    name: c"highlight".as_ptr(),
+    description: c"Highlight out-of-gamut pixels".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
+};
+
+#[no_mangle]
+pub static pl_gamut_map_linear: pl_gamut_map_function = pl_gamut_map_function {
+    name: c"linear".as_ptr(),
+    description: c"Linear desaturate".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
+};
+
+#[no_mangle]
+pub static pl_gamut_map_softclip: pl_gamut_map_function = pl_gamut_map_function {
     name: c"softclip".as_ptr(),
-    description: c"Softclip gamut mapping".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"Soft clipping".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
 };
 
-static GM_DESATURATE: pl_gamut_map_function = pl_gamut_map_function {
+#[no_mangle]
+pub static pl_gamut_map_desaturate: pl_gamut_map_function = pl_gamut_map_function {
     name: c"desaturate".as_ptr(),
-    description: c"Luminance-preserving desaturation".as_ptr(),
-    map: None,
-    init: None,
-    uninit: None,
-    priv_size: 0,
-    bidirectional: false,
+    description: c"Desaturating clip".as_ptr(),
+    apply: None,
+    complete: false,
+    reserved: 0,
 };
 
 #[no_mangle]
@@ -945,15 +1071,215 @@ pub unsafe extern "C" fn pl_find_gamut_map_function(
         return std::ptr::null();
     };
     match s {
-        "clip" => &GM_CLIP,
-        "perceptual" => &GM_PERCEPTUAL,
-        "relative" => &GM_RELATIVE,
-        "saturation" => &GM_SATURATION,
-        "softclip" => &GM_SOFTCLIP,
-        "desaturate" => &GM_DESATURATE,
+        "clip" => &pl_gamut_map_clip,
+        "perceptual" => &pl_gamut_map_perceptual,
+        "relative" => &pl_gamut_map_relative,
+        "saturation" => &pl_gamut_map_saturation,
+        "absolute" => &pl_gamut_map_absolute,
+        "darken" => &pl_gamut_map_darken,
+        "highlight" => &pl_gamut_map_highlight,
+        "linear" => &pl_gamut_map_linear,
+        "softclip" => &pl_gamut_map_softclip,
+        "desaturate" => &pl_gamut_map_desaturate,
         _ => std::ptr::null(),
     }
 }
+
+// --- Blend / sigmoid defaults & filter preset tables ---
+
+#[no_mangle]
+pub static pl_sigmoid_default_params: pl_sigmoid_params = pl_sigmoid_params {
+    center: 0.75,
+    slope: 6.5,
+};
+
+#[no_mangle]
+pub static pl_alpha_overlay: pl_blend_params = pl_blend_params {
+    src_rgb: 2,
+    dst_rgb: 3,
+    src_alpha: 1,
+    dst_alpha: 3,
+};
+
+static PL_FILTER_STUB_CONFIG: pl_filter_config = pl_filter_config { _opaque: [0; 80] };
+
+#[no_mangle]
+pub static pl_frame_mixers: [pl_filter_preset; 6] = [
+    pl_filter_preset {
+        name: c"none".as_ptr(),
+        filter: std::ptr::null(),
+        description: c"No frame mixing".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"linear".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Linear frame mixing".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"oversample".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Oversample (AKA SmoothMotion)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"mitchell_clamp".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Clamped Mitchell spline".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"hermite".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Cubic spline (Hermite)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: std::ptr::null(),
+        filter: std::ptr::null(),
+        description: std::ptr::null(),
+    },
+];
+
+#[no_mangle]
+pub static pl_scale_filters: [pl_filter_preset; 28] = [
+    pl_filter_preset {
+        name: c"none".as_ptr(),
+        filter: std::ptr::null(),
+        description: c"Built-in sampling".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"oversample".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Oversample (Aspect-preserving NN)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"bilinear".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Bilinear".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"nearest".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Nearest neighbour".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"bicubic".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Bicubic".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"lanczos".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Lanczos".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_lanczos".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Jinc (EWA Lanczos)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_lanczossharp".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Sharpened Jinc".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_lanczos4sharpest".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Sharpened Jinc-AR, 4 taps".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"gaussian".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Gaussian".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"spline16".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Spline (2 taps)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"spline36".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Spline (3 taps)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"spline64".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Spline (4 taps)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"mitchell".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Mitchell-Netravali".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"sinc".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Sinc (unwindowed)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ginseng".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Ginseng (Jinc-Sinc)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_jinc".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"EWA Jinc (unwindowed)".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_ginseng".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"EWA Ginseng".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_hann".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"EWA Hann".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"hermite".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Hermite".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"catmull_rom".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Catmull-Rom".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"robidoux".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"Robidoux".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"robidouxsharp".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"RobidouxSharp".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_robidoux".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"EWA Robidoux".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"ewa_robidouxsharp".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: c"EWA RobidouxSharp".as_ptr(),
+    },
+    pl_filter_preset {
+        name: c"triangle".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: std::ptr::null(),
+    },
+    pl_filter_preset {
+        name: c"ewa_hanning".as_ptr(),
+        filter: &PL_FILTER_STUB_CONFIG,
+        description: std::ptr::null(),
+    },
+    pl_filter_preset {
+        name: std::ptr::null(),
+        filter: std::ptr::null(),
+        description: std::ptr::null(),
+    },
+];
 
 #[no_mangle]
 pub unsafe extern "C" fn pl_gamut_map_params_equal(
@@ -1924,4 +2250,44 @@ pub unsafe extern "C" fn pl_queue_update(
 ) -> c_int {
     let _ = queue;
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn abi_struct_and_table_sizes() {
+        assert_eq!(size_of::<pl_tone_map_function>(), 72);
+        assert_eq!(size_of::<pl_gamut_map_function>(), 40);
+        assert_eq!(size_of::<pl_sigmoid_params>(), 8);
+        assert_eq!(size_of::<pl_blend_params>(), 16);
+        assert_eq!(size_of::<pl_filter_config>(), 80);
+        assert_eq!(size_of::<pl_filter_preset>(), 24);
+        assert_eq!(size_of::<[pl_filter_preset; 6]>(), 144);
+        assert_eq!(size_of::<[pl_filter_preset; 28]>(), 672);
+    }
+
+    #[test]
+    fn preset_tables_are_null_terminated() {
+        assert!(pl_frame_mixers[pl_frame_mixers.len() - 1].name.is_null());
+        assert!(pl_scale_filters[pl_scale_filters.len() - 1].name.is_null());
+    }
+
+    #[test]
+    fn find_functions_return_exported_statics() {
+        unsafe {
+            assert_eq!(pl_find_tone_map_function(c"bt2390".as_ptr()), &pl_tone_map_bt2390);
+            assert_eq!(pl_find_tone_map_function(c"bt.2390".as_ptr()), &pl_tone_map_bt2390);
+            assert_eq!(pl_find_tone_map_function(c"st2094-10".as_ptr()), &pl_tone_map_st2094_10);
+            assert_eq!(pl_find_tone_map_function(c"st2094-40".as_ptr()), &pl_tone_map_st2094_40);
+            assert_eq!(pl_find_tone_map_function(c"bt2446a".as_ptr()), &pl_tone_map_bt2446a);
+            assert_eq!(pl_find_gamut_map_function(c"perceptual".as_ptr()), &pl_gamut_map_perceptual);
+            assert_eq!(pl_find_gamut_map_function(c"absolute".as_ptr()), &pl_gamut_map_absolute);
+            assert_eq!(pl_find_gamut_map_function(c"darken".as_ptr()), &pl_gamut_map_darken);
+            assert_eq!(pl_find_gamut_map_function(c"highlight".as_ptr()), &pl_gamut_map_highlight);
+            assert_eq!(pl_find_gamut_map_function(c"linear".as_ptr()), &pl_gamut_map_linear);
+        }
+    }
 }
